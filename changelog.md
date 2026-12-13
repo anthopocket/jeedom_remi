@@ -1,3 +1,7 @@
+# 1.2.5 (13/12/2026)
+- Correction de l'erreur MySQL « Duplicate entry … for key 'unique' » dans le cron5 : MySQL compare les noms de commandes sans casse ni accents (« Réveil » = « reveil »). Les noms des commandes de réveil sont désormais rendus uniques (suffixe « (2) », « (3) »… si besoin).
+- Un réveil en erreur ne bloque plus la synchronisation des autres réveils ni le reste du cron.
+
 # 1.2.4 (09/09/2026)
 - Optimisation API & Session : mise en cache et réutilisation persistante du jeton de session et suppression des connexions systématiques (`login`) lors des crons et exécutions de commandes.
 - Gestion des erreurs : tolérance aux déconnexions nocturnes et micro-coupures de l'API avec seuil de 3 échecs consécutifs avant émission d'un log Jeedom.

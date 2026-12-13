@@ -278,20 +278,29 @@ class remi extends eqLogic {
         // noms en double (ex. plusieurs réveils sans nom) : la commande Sonnerie reçoit aussi l'heure
         $nameCount = [];
         foreach ($alarms as $alarm) {
-            $n = mb_strtolower(trim($alarm['name'] ?? '') ?: 'Réveil');
+            $n = self::nameKey(trim($alarm['name'] ?? '') ?: 'Réveil');
             $nameCount[$n] = ($nameCount[$n] ?? 0) + 1;
         }
 
         foreach ($alarms as $alarm) {
             if (empty($alarm['objectId']) || empty($alarm['event_time'])) continue;
+            try {
+                $this->syncAlarm($alarm, $nameCount);
+            } catch (Exception $e) {
+                // un réveil en erreur ne doit pas bloquer les autres ni le reste du cron
+                log::add('remi', 'error', 'Réveil ' . $alarm['objectId'] . ' (' . ($alarm['name'] ?? '') . ') : ' . $e->getMessage());
+            }
+        }
+    }
 
+    private function syncAlarm(array $alarm, array $nameCount) {
             $hour = str_pad($alarm['event_time'][0], 2, '0', STR_PAD_LEFT);
             $minute = str_pad($alarm['event_time'][1], 2, '0', STR_PAD_LEFT);
             $time = $hour . ':' . $minute;
             $name = trim($alarm['name'] ?? '') ?: 'Réveil';
             $logicalId = 'alarm_' . $alarm['objectId'];
 
-            $cmdName = $time . ' – ' . $name . ' (' . self::formatDays($alarm['recurrence'] ?? []) . ')';
+            $cmdName = $this->uniqueCmdName($time . ' – ' . $name . ' (' . self::formatDays($alarm['recurrence'] ?? []) . ')', $logicalId);
             $cmd = $this->getCmd(null, $logicalId);
             if (!is_object($cmd)) {
                 $cmd = new remiCmd();
@@ -314,7 +323,7 @@ class remi extends eqLogic {
 
             // commande action "Sonnerie – <nom>" : liste des musiques, envoyée sur ce réveil
             $soundLogical = 'sound_' . $alarm['objectId'];
-            $soundName = 'Sonnerie – ' . $name . (($nameCount[mb_strtolower($name)] ?? 1) > 1 ? ' ' . $time : '');
+            $soundName = $this->uniqueCmdName('Sonnerie – ' . $name . (($nameCount[self::nameKey($name)] ?? 1) > 1 ? ' ' . $time : ''), $soundLogical);
             $scmd = $this->getCmd(null, $soundLogical);
             $changed = false;
             if (!is_object($scmd)) {
@@ -340,7 +349,7 @@ class remi extends eqLogic {
 
             // info "Sonnerie actuelle – <nom>" : son enregistré sur ce réveil, en clair
             $infoLogical = 'soundinfo_' . $alarm['objectId'];
-            $infoName = 'Sonnerie actuelle – ' . $name . (($nameCount[mb_strtolower($name)] ?? 1) > 1 ? ' ' . $time : '');
+            $infoName = $this->uniqueCmdName('Sonnerie actuelle – ' . $name . (($nameCount[self::nameKey($name)] ?? 1) > 1 ? ' ' . $time : ''), $infoLogical);
             $icmd = $this->getCmd(null, $infoLogical);
             if (!is_object($icmd)) {
                 $icmd = new remiCmd();
@@ -357,6 +366,30 @@ class remi extends eqLogic {
                 $icmd->save();
             }
             $this->checkAndUpdateCmd($infoLogical, $this->soundLabel($alarm['music_path'] ?? ''));
+    }
+
+    /** Clé de comparaison des noms comme MySQL : sans casse ni accents ("Réveil" = "reveil"). */
+    public static function nameKey($name) {
+        $s = mb_strtolower(trim((string)$name), 'UTF-8');
+        if (class_exists('Normalizer')) {
+            $n = Normalizer::normalize($s, Normalizer::FORM_D);
+            if ($n !== false) return preg_replace('/\p{Mn}/u', '', $n);
+        }
+        return strtr($s, ['à'=>'a','â'=>'a','ä'=>'a','á'=>'a','ã'=>'a','ç'=>'c','é'=>'e','è'=>'e','ê'=>'e','ë'=>'e',
+            'î'=>'i','ï'=>'i','í'=>'i','ô'=>'o','ö'=>'o','ó'=>'o','õ'=>'o','ù'=>'u','û'=>'u','ü'=>'u','ú'=>'u','ÿ'=>'y','ñ'=>'n','œ'=>'oe','æ'=>'ae']);
+    }
+
+    /**
+     * Nom de commande libre pour cet équipement. MySQL refuse deux noms identiques sans tenir compte
+     * de la casse ni des accents : si une autre commande a déjà ce nom, on ajoute " (2)", " (3)"…
+     */
+    private function uniqueCmdName($name, $logicalId) {
+        $base = $name;
+        $i = 2;
+        while (true) {
+            $other = cmd::byEqLogicIdCmdName($this->getId(), $name);
+            if (!is_object($other) || $other->getLogicalId() == $logicalId) return $name;
+            $name = $base . ' (' . $i++ . ')';
         }
     }
 
